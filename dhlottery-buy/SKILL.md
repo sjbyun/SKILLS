@@ -2,13 +2,13 @@
 name: dhlottery-buy
 description: >-
   동행복권(dhlottery.co.kr) 사이트에 자동 로그인하여 로또 6/45 번호를 조건별(합계 기반 추첨 등)로 생성하고
-  실제 구매(예치금 결제) 및 구매 내역을 저장소 DB에 기록하는 독립형 워크플로우 스킬입니다.
+  실제 구매(예치금 결제), 영수증 캡처 사진 보관 및 구매 내역을 저장소 DB에 기록하는 독립형 워크플로우 스킬입니다.
 ---
 
 # 동행복권 로또 6/45 번호 추첨 및 자동 구매 스킬 (dhlottery-buy)
 
 이 스킬은 외부 프로그램이나 웹 대시보드 없이 독립적으로 실행되는 자동화 워크플로우입니다.
-로또 6/45 번호를 사용자의 조건(합계 등)에 따라 다단계 추첨 방식으로 생성하고, 동행복권 공식 웹사이트에 접속하여 계정 로그인 후 실제 구매(예치금 결제)를 완료하며, 구매 내역을 스킬 Git 저장소 내 SQLite DB에 기록합니다.
+로또 6/45 번호를 사용자의 조건(합계 등)에 따라 다단계 추첨 방식으로 생성하고, 동행복권 공식 웹사이트에 접속하여 계정 로그인 후 실제 구매(예치금 결제)를 완료하며, 발권된 영수증 캡처 이미지와 구매 내역을 스킬 Git 저장소 내 SQLite DB에 함께 보관 및 기록합니다.
 
 ## 1. 번호 추첨 방식 (기본 규칙)
 
@@ -59,15 +59,20 @@ description: >-
 - 구매 확인 레이어 모달 `div#popupLayerConfirm` 감지:
   - 확인 버튼(`popupLayerConfirm` 내 `value="확인"`인 `<input class="button lrg confirm">`) 클릭 또는 `closepopupLayerConfirm(true)` 실행.
 - 최종 구매 영수증 레이어 `div#popReceipt` 확인:
-  - 회차, 발행일시, 선택 번호 목록, 결제 금액(5,000원), 발권번호를 추출.
+  - 영수증 텍스트(회차, 발행일시, 선택 번호 목록, 결제 금액, 발권번호) 추출.
+  - **영수증 스크린샷 캡처 및 이미지 파일 저장**: 영수증 모달 영역 또는 브라우저 화면을 캡처하여 `receipts/receipt_{round}_{YYYYMMDD_HHMMSS}.png` 파일로 보관.
 
 ---
 
-## 3. 구매 내역 저장 (Git Repository 내 SQLite DB)
+## 3. 영수증 이미지 및 구매 내역 저장 (Git Repository 내 보관)
 
-구매가 완료되면 스킬 Git 저장소 내의 DB 파일에 구매 내역을 영구 기록하여 형상 관리합니다.
+구매가 완료되면 발권 영수증 이미지와 구매 상세 내역을 스킬 Git 저장소 내에 영구 기록하여 형상 관리합니다.
 
-### 3-1. DB 파일 경로 및 구조
+### 3-1. 영수증 이미지 보관 경로
+- **저장 디렉터리**: 스킬 디렉터리 내 `receipts/` (`dhlottery-buy/receipts/`)
+- **파일명 규칙**: `receipt_{round}_{YYYYMMDD_HHMMSS}.png` (예: `receipt_1245_20261010_194422.png`)
+
+### 3-2. SQLite DB 파일 구조
 - **저장 위치**: 스킬 디렉터리 내 `history.db` (`dhlottery-buy/history.db`)
 - **테이블**: `purchase_history`
 
@@ -80,12 +85,13 @@ CREATE TABLE IF NOT EXISTS purchase_history (
     amount INTEGER DEFAULT 5000,
     status TEXT DEFAULT '대기',
     purchased_at DATETIME NOT NULL,
+    receipt_image TEXT,
     matched_results JSON,
     best_rank INTEGER
 );
 ```
 
-### 3-2. 데이터 기록 및 사후 관리
-- 구매 성공 직후 발권 회차, 발권번호, 5게임 번호(JSON), 금액, 발권일시를 위 테이블에 INSERT합니다.
+### 3-3. 데이터 기록 및 사후 관리
+- 구매 성공 직후 발권 회차, 발권번호, 5게임 번호(JSON), 금액, 발권일시, 영수증 이미지 상대 경로(`receipt_image`)를 위 테이블에 INSERT합니다.
 - 이후 추첨 발표 시 해당 회차 번호를 불러와 당첨 여부(`status`, `matched_results`, `best_rank`)를 대조 및 업데이트할 수 있습니다.
-- 변경된 `history.db`는 Git commit 및 push를 통해 안전하게 형상 관리됩니다.
+- 저장된 영수증 이미지 파일(`receipts/*.png`)과 DB 파일(`history.db`)은 Git commit 및 push를 통해 안전하게 형상 관리됩니다.
