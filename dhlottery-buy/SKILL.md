@@ -2,13 +2,13 @@
 name: dhlottery-buy
 description: >-
   동행복권(dhlottery.co.kr) 사이트에 자동 로그인하여 로또 6/45 번호를 조건별(합계 기반 추첨 등)로 생성하고
-  실제 구매(예치금 결제)를 완료하는 워크플로우입니다. 사용자가 로또 구매, 동행복권 구매,
-  번호 합계 기반 추첨 및 구매를 요청할 때 사용합니다.
+  실제 구매(예치금 결제) 및 구매 내역을 저장소 DB에 기록하는 독립형 워크플로우 스킬입니다.
 ---
 
 # 동행복권 로또 6/45 번호 추첨 및 자동 구매 스킬 (dhlottery-buy)
 
-이 스킬은 로또 6/45 번호를 사용자의 조건(합계 등)에 따라 다단계 추첨 방식으로 생성하고, 동행복권 공식 웹사이트에 접속하여 계정 로그인 후 실제 구매(예치금 결제)까지 완료하는 전 과정을 정의합니다.
+이 스킬은 외부 프로그램이나 웹 대시보드 없이 독립적으로 실행되는 자동화 워크플로우입니다.
+로또 6/45 번호를 사용자의 조건(합계 등)에 따라 다단계 추첨 방식으로 생성하고, 동행복권 공식 웹사이트에 접속하여 계정 로그인 후 실제 구매(예치금 결제)를 완료하며, 구매 내역을 스킬 Git 저장소 내 SQLite DB에 기록합니다.
 
 ## 1. 번호 추첨 방식 (기본 규칙)
 
@@ -31,7 +31,7 @@ description: >-
 확정된 5게임(또는 지정된 1~5게임) 번호로 실제 구매를 진행합니다.
 
 ### 2-1. 계정 정보 로드
-- 프로젝트 루트 또는 실행 환경의 `acc.env` 파일에서 ID와 비밀번호를 안전하게 파싱합니다.
+- 실행 환경의 `acc.env` 파일에서 ID와 비밀번호를 파싱합니다.
 - 형식: `id: <계정ID>`, `pw: <비밀번호>` (콜론 `:` 또는 등호 `=` 구분 지원)
 
 ### 2-2. 동행복권 로그인
@@ -43,7 +43,7 @@ description: >-
 - **검증**: 메인 페이지(`https://www.dhlottery.co.kr/main`)로 정상 이동 및 세션 쿠키 획득 확인.
 
 ### 2-3. 로또 6/45 구매 화면 직접 진입 (iframe 우회)
-- **중요**: `https://el.dhlottery.co.kr/game/TotalGame.jsp?LottoId=LO40`는 내부 iframe(`https://ol.dhlottery.co.kr/...`) 접근 시 브라우저 Cross-Origin 보안 이슈가 발생할 수 있으므로 직접 구매 페이지로 이동합니다.
+- **중요**: `https://el.dhlottery.co.kr/game/TotalGame.jsp?LottoId=LO40`는 내부 iframe 접근 시 브라우저 Cross-Origin 보안 이슈가 발생할 수 있으므로 직접 구매 페이지로 이동합니다.
 - **실제 접속 URL**: **`https://ol.dhlottery.co.kr/olotto/game/game645.do`** 로 직접 브라우저 이동.
 
 ### 2-4. 번호 선택 및 게임 슬롯 등록
@@ -59,5 +59,33 @@ description: >-
 - 구매 확인 레이어 모달 `div#popupLayerConfirm` 감지:
   - 확인 버튼(`popupLayerConfirm` 내 `value="확인"`인 `<input class="button lrg confirm">`) 클릭 또는 `closepopupLayerConfirm(true)` 실행.
 - 최종 구매 영수증 레이어 `div#popReceipt` 확인:
-  - 회차, 발행일시, 선택 번호 목록, 결제 금액(5,000원)을 추출/캡처.
-- 구매 내역을 로컬 DB(`lotto_history` 등)에 기록하고 사용자에게 영수증 내역 보고.
+  - 회차, 발행일시, 선택 번호 목록, 결제 금액(5,000원), 발권번호를 추출.
+
+---
+
+## 3. 구매 내역 저장 (Git Repository 내 SQLite DB)
+
+구매가 완료되면 스킬 Git 저장소 내의 DB 파일에 구매 내역을 영구 기록하여 형상 관리합니다.
+
+### 3-1. DB 파일 경로 및 구조
+- **저장 위치**: 스킬 디렉터리 내 `history.db` (`dhlottery-buy/history.db`)
+- **테이블**: `purchase_history`
+
+```sql
+CREATE TABLE IF NOT EXISTS purchase_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    round INTEGER NOT NULL,
+    ticket_no TEXT,
+    games JSON NOT NULL,
+    amount INTEGER DEFAULT 5000,
+    status TEXT DEFAULT '대기',
+    purchased_at DATETIME NOT NULL,
+    matched_results JSON,
+    best_rank INTEGER
+);
+```
+
+### 3-2. 데이터 기록 및 사후 관리
+- 구매 성공 직후 발권 회차, 발권번호, 5게임 번호(JSON), 금액, 발권일시를 위 테이블에 INSERT합니다.
+- 이후 추첨 발표 시 해당 회차 번호를 불러와 당첨 여부(`status`, `matched_results`, `best_rank`)를 대조 및 업데이트할 수 있습니다.
+- 변경된 `history.db`는 Git commit 및 push를 통해 안전하게 형상 관리됩니다.
